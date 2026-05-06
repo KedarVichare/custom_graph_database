@@ -1,0 +1,29 @@
+# ── Large data files (excluded from repo) ──────────────────────────────────
+backend/graph_data/
+edges_keyword_mention.jsonl
+edges_person_interest_topic.jsonl
+
+# ── Python ─────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.pkl
+backend/index_cache/
+
+# ── Node / Frontend ────────────────────────────────────────────────────────
+frontend/node_modules/
+frontend/dist/
+
+# ── OS files ───────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ── IDE ────────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ── Misc ───────────────────────────────────────────────────────────────────
+*.zip
+*.log

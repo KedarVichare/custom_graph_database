@@ -1,0 +1,812 @@
+{
+  "info": {
+    "name": "Enron Graph Engine — Evaluation API",
+    "description": "40-query / 8-algorithm graph evaluation backend.\n\nSetup\n-----\n1. Start the server:  uvicorn main:app --reload --port 8000\n2. Import this collection into Postman\n3. All requests point to {{base_url}} — set it to http://localhost:8000 in your Environment\n4. Replace placeholder emails/IDs with real values from your dataset\n   (use GET /engine/stats first to confirm the engine loaded, then GET /schema for templates)\n\nResponse structure\n------------------\nEvery POST /query returns:\n  nodes          — array of node dicts\n  edges          — array of edge dicts\n  meta.query_type        — parsed query constant\n  meta.algo_family       — hnsw / scann / lsh / annoy / index\n  meta.time_ms           — total wall-clock ms\n  meta.algo_traces       — per-algorithm timing + eval metrics (Q1-Q30)\n  meta.query_trace       — backend_compute_ms, serialization_ms, payload_bytes\n  meta.algo_comparison   — delta_recall, jaccard_overlap, tradeoff flag (Q1-Q30)\n  error          — null on success, string on failure",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string",
+      "description": "Change this to your server address if not running locally"
+    },
+    {
+      "key": "email_1",
+      "value": "ken.lay@enron.com",
+      "description": "Primary test person — replace with a real email from your dataset"
+    },
+    {
+      "key": "email_2",
+      "value": "jeff.skilling@enron.com",
+      "description": "Secondary test person"
+    },
+    {
+      "key": "email_3",
+      "value": "andrew.fastow@enron.com",
+      "description": "Third test person"
+    },
+    {
+      "key": "email_4",
+      "value": "sherron.watkins@enron.com",
+      "description": "Fourth test person"
+    },
+    {
+      "key": "email_id",
+      "value": "email_abc123",
+      "description": "A real email node ID from your dataset (FIND Email WHERE id = ... to verify)"
+    },
+    {
+      "key": "thread_id",
+      "value": "thread_abc123",
+      "description": "A real thread ID (LONGEST_THREADS LIMIT 1 to find one)"
+    },
+    {
+      "key": "topic_1",
+      "value": "California Energy Crisis",
+      "description": "A canonical topic label (TOP_TOPICS LIMIT 5 to find real ones)"
+    },
+    {
+      "key": "topic_2",
+      "value": "Bankruptcy",
+      "description": "Second topic label"
+    },
+    {
+      "key": "keyword_1",
+      "value": "bankruptcy",
+      "description": "A keyword (TOP_KEYWORDS LIMIT 5 to find real ones)"
+    },
+    {
+      "key": "keyword_2",
+      "value": "documents",
+      "description": "Second keyword"
+    },
+    {
+      "key": "keyword_3",
+      "value": "auditors",
+      "description": "Third keyword"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Utility",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/health",
+            "description": "Liveness check. Returns 200 immediately. Use this first to confirm the server is running."
+          }
+        },
+        {
+          "name": "Engine Stats",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/engine/stats",
+            "description": "Graph size (node/edge counts) + algorithm index build times. Use this after startup to confirm the engine loaded correctly and all 4 indexes built."
+          }
+        },
+        {
+          "name": "Query Schema (all 40 templates)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/schema",
+            "description": "Returns all 40 query templates with copy-paste examples. Use this to find the right query syntax and see which eval metrics apply to each query."
+          }
+        },
+        {
+          "name": "Eval — K-Clip Rate",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/eval/clip-rate",
+            "description": "Ground-truth K-clip statistics. A clip happens when the GT set is smaller than FAMILY_K. If rate > 30% for any family, the K setting is wrong for your dataset."
+          }
+        },
+        {
+          "name": "Eval — Stability (HNSW, Q1)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/eval/stability/hnsw/1",
+            "description": "Stability report (recall stddev, NDCG stddev) for HNSW family, query 1. Run Q1 at least 10 times first for meaningful numbers. Change path params for other families/queries."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Q1–Q10 HNSW Family (Neighbor Traversal)",
+      "description": "HNSW vs NSG. Ground truth = full BFS sorted by edge weight descending. Eval metrics: recall@10, NDCG@10, Kendall τ, nodes_visited, latency p50/p95.",
+      "item": [
+        {
+          "name": "Q1 — EXPAND depth-1 COMMUNICATES_WITH",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"EXPAND \\\"{{email_1}}\\\" DEPTH 1 EDGE_TYPE COMMUNICATES_WITH\"\n}"
+            },
+            "description": "Depth-1 communication neighbours. Results sorted by edge weight (message count) descending.\n\nKey meta fields to inspect:\n  meta.algo_traces[0].metrics.recall_at_k\n  meta.algo_traces[0].metrics.ndcg_at_k\n  meta.algo_comparison.delta_recall\n  meta.algo_comparison.jaccard_overlap\n  meta.query_trace.backend_compute_ms"
+          }
+        },
+        {
+          "name": "Q2 — EXPAND depth-2 COMMUNICATES_WITH LIMIT 40",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"EXPAND \\\"{{email_1}}\\\" DEPTH 2 EDGE_TYPE COMMUNICATES_WITH LIMIT 40\"\n}"
+            },
+            "description": "Depth-2 ego-network, capped at 40 nodes. Expect more nodes_visited vs Q1."
+          }
+        },
+        {
+          "name": "Q3 — EXPAND depth-2 FORWARDED_TO",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"EXPAND \\\"{{email_2}}\\\" DEPTH 2 EDGE_TYPE FORWARDED_TO\"\n}"
+            },
+            "description": "Forwarded-email propagation network. Typically sparser than COMMUNICATES_WITH."
+          }
+        },
+        {
+          "name": "Q4 — EXPAND depth-1 WORKS_WITH",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"EXPAND \\\"{{email_4}}\\\" DEPTH 1 EDGE_TYPE WORKS_WITH\"\n}"
+            },
+            "description": "Organisational co-workers (WORKS_WITH edges) at depth 1."
+          }
+        },
+        {
+          "name": "Q5 — EXPAND email REPLIED_TO depth-3",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"EXPAND \\\"{{email_id}}\\\" EDGE_TYPE REPLIED_TO DEPTH 3\"\n}"
+            },
+            "description": "Reply-chain graph from a specific email. Replace email_id with a real node ID."
+          }
+        },
+        {
+          "name": "Q6 — FREQUENT_COLLABORATORS min_weight=5",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FREQUENT_COLLABORATORS \\\"{{email_1}}\\\" MIN_WEIGHT 5\"\n}"
+            },
+            "description": "People with >= 5 messages exchanged. Kendall τ compares rank ordering against the weight-sorted ground truth."
+          }
+        },
+        {
+          "name": "Q7 — EXPAND with TARGET filter",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"EXPAND \\\"{{email_1}}\\\" DEPTH 1 EDGE_TYPE COMMUNICATES_WITH TARGET \\\"{{email_2}}\\\"\"\n}"
+            },
+            "description": "Check whether two people are direct communication neighbours. Returns early if TARGET found."
+          }
+        },
+        {
+          "name": "Q8 — EXTERNAL_CONTACTS",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"EXTERNAL_CONTACTS \\\"{{email_1}}\\\"\"\n}"
+            },
+            "description": "All non-enron.com contacts. Nodes will have domain != enron.com."
+          }
+        },
+        {
+          "name": "Q9 — MUTUAL_CONTACTS",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"MUTUAL_CONTACTS \\\"{{email_1}}\\\" \\\"{{email_2}}\\\"\"\n}"
+            },
+            "description": "Set intersection of communication neighbours. Note: this handler returns via direct collect (no algo competition)."
+          }
+        },
+        {
+          "name": "Q10 — EXPAND BEFORE date",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"EXPAND \\\"{{email_1}}\\\" DEPTH 1 EDGE_TYPE COMMUNICATES_WITH BEFORE \\\"2001-08-14\\\"\"\n}"
+            },
+            "description": "Contacts before Skilling resignation (2001-08-14). Use AFTER for post-event contacts."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Q11–Q18 ScaNN Family (Path Queries)",
+      "description": "ScaNN vs IVF-Flat. Ground truth = Dijkstra (shortest path) or DFS (all paths, capped at depth 4). Eval metrics: path_stretch, path_completeness, nodes_visited, latency.",
+      "item": [
+        {
+          "name": "Q11 — PATH (same-cluster shortest path)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"PATH FROM \\\"{{email_1}}\\\" TO \\\"{{email_2}}\\\"\"\n}"
+            },
+            "description": "Shortest path. Check meta.algo_traces for path_stretch — should be 1.0 if algorithm found an optimal path."
+          }
+        },
+        {
+          "name": "Q12 — PATH (bridge routing)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"PATH FROM \\\"{{email_4}}\\\" TO \\\"{{email_1}}\\\"\"\n}"
+            },
+            "description": "Path between people in different topic clusters. ScaNN uses bridge-node routing; IVF probes 2 clusters per endpoint."
+          }
+        },
+        {
+          "name": "Q13 — PATH (cross-domain)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"PATH FROM \\\"{{email_1}}\\\" TO \\\"external@sec.gov\\\"\"\n}"
+            },
+            "description": "Path to an external contact. Replace external@sec.gov with a real external email from your dataset."
+          }
+        },
+        {
+          "name": "Q14 — ALL_PATHS max_depth=4",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"ALL_PATHS \\\"{{email_1}}\\\" \\\"{{email_3}}\\\" MAX_DEPTH 4\"\n}"
+            },
+            "description": "All simple paths up to depth 4 (hard-capped by ALL_PATHS_MAX_DEPTH=4 in normalization_config). meta.depth_capped will be true if you request > 4."
+          }
+        },
+        {
+          "name": "Q15 — FIND Email BETWEEN with TOPIC",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Email BETWEEN \\\"{{email_1}}\\\" AND \\\"{{email_2}}\\\" TOPIC \\\"{{topic_1}}\\\"\"\n}"
+            },
+            "description": "Emails exchanged between two people on a specific topic."
+          }
+        },
+        {
+          "name": "Q16 — FIND Email BETWEEN (all topics)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Email BETWEEN \\\"{{email_1}}\\\" AND \\\"{{email_3}}\\\"\"\n}"
+            },
+            "description": "All emails exchanged between two people regardless of topic."
+          }
+        },
+        {
+          "name": "Q17 — FIND Person interest + domain",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Person WHERE interest = \\\"{{topic_1}}\\\" AND domain = \\\"enron.com\\\"\"\n}"
+            },
+            "description": "People who discuss a topic from a specific email domain."
+          }
+        },
+        {
+          "name": "Q18 — FIND Person two interests (bridge nodes)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Person WHERE interest = \\\"{{topic_1}}\\\" AND interest = \\\"{{topic_2}}\\\"\"\n}"
+            },
+            "description": "Bridge nodes who discuss both topics — cross-cluster connectors."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Q19–Q24 LSH Family (Content Search)",
+      "description": "LSH vs SimHash. Both return is_ranked=False — NDCG is skipped; recall@20, precision@20, false_positive_rate are computed instead. Ground truth = exact posting list scan.",
+      "item": [
+        {
+          "name": "Q19 — FIND Email by keyword",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Email WHERE keyword = \\\"{{keyword_1}}\\\" LIMIT 50\"\n}"
+            },
+            "description": "Single keyword search. Check meta.algo_traces[n].metrics.false_positive_rate to see LSH vs SimHash precision."
+          }
+        },
+        {
+          "name": "Q20 — FIND Email multi-keyword IN",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Email WHERE keyword IN [\\\"{{keyword_1}}\\\", \\\"{{keyword_2}}\\\", \\\"{{keyword_3}}\\\"] LIMIT 20\"\n}"
+            },
+            "description": "Union search across 3 keywords. Posting list union for ground truth."
+          }
+        },
+        {
+          "name": "Q21 — FIND Email topic + AFTER date",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Email WHERE topic = \\\"{{topic_1}}\\\" AFTER \\\"2001-06-01\\\" LIMIT 50\"\n}"
+            },
+            "description": "Topic emails after a date filter."
+          }
+        },
+        {
+          "name": "Q22 — WHO_DISCUSSES topic",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"WHO_DISCUSSES \\\"{{topic_1}}\\\"\"\n}"
+            },
+            "description": "Returns Person nodes (not Email nodes) who sent messages on this topic."
+          }
+        },
+        {
+          "name": "Q23 — FIND Email topic + RECIPIENT_TYPE external",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Email WHERE topic = \\\"{{topic_2}}\\\" RECIPIENT_TYPE external LIMIT 30\"\n}"
+            },
+            "description": "Topic emails with at least one external (non-enron.com) recipient."
+          }
+        },
+        {
+          "name": "Q24 — FIND Thread WHERE topic_drift = true",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Thread WHERE topic_drift = true LIMIT 20\"\n}"
+            },
+            "description": "Threads where canonical_topic_id changes across messages. Fingerprint-similarity buckets detect drift."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Q25–Q30 Annoy Family (Vector Similarity)",
+      "description": "Annoy vs VP-Tree. Both return is_ranked=True. Ground truth = brute-force L1 against all 24-dim feature vectors, computed live. NDCG uses graded relevance: 1/(1+L1_dist), normalised.",
+      "item": [
+        {
+          "name": "Q25 — TOP_COMMUNICATORS",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"TOP_COMMUNICATORS LIMIT 10\"\n}"
+            },
+            "description": "Top 10 by sent_count, vector-proximity ranked. Check meta.algo_traces[n].metrics.ndcg_at_k and dimensional_sensitivity_gap."
+          }
+        },
+        {
+          "name": "Q26 — MOST_CONNECTED",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"MOST_CONNECTED LIMIT 10\"\n}"
+            },
+            "description": "Top 10 by degree. Centroid of top-5 connectors used as query vector."
+          }
+        },
+        {
+          "name": "Q27 — SIMILAR_TO",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"SIMILAR_TO \\\"{{email_1}}\\\" LIMIT 10\"\n}"
+            },
+            "description": "10 most similar people by 24-dim L1 distance. Jaccard overlap in algo_comparison shows whether Annoy and VP-Tree find the same set."
+          }
+        },
+        {
+          "name": "Q28 — TOP_SPECIALISTS",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"TOP_SPECIALISTS \\\"{{topic_1}}\\\" LIMIT 10\"\n}"
+            },
+            "description": "People with feature vectors most specialised for a topic (nearest to the topic query vector)."
+          }
+        },
+        {
+          "name": "Q29 — TOP_GENERALISTS",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"TOP_GENERALISTS LIMIT 10\"\n}"
+            },
+            "description": "People closest to the global centroid of all feature vectors — broadest engagement across topics."
+          }
+        },
+        {
+          "name": "Q30 — SIMILAR_TO NO_DIRECT_EDGE",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"SIMILAR_TO \\\"{{email_3}}\\\" LIMIT 10 NO_DIRECT_EDGE\"\n}"
+            },
+            "description": "Vector-similar people who have never directly communicated — potential bridge introductions."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Q31–Q40 Index Family (Direct Lookups)",
+      "description": "Single-path hash/sorted-list lookups. No algorithm competition. eval metrics are schema-correctness checks, not recall/NDCG.",
+      "item": [
+        {
+          "name": "Q31 — FIND Person by email",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Person WHERE email = \\\"{{email_1}}\\\"\"\n}"
+            },
+            "description": "Hash index lookup, O(1). Returned node should have: id, type=Person, name, email, domain, degree, sent_count."
+          }
+        },
+        {
+          "name": "Q32 — FIND Email by id",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Email WHERE id = \\\"{{email_id}}\\\"\"\n}"
+            },
+            "description": "Exact email node lookup by ID. Get a real email_id from Q34→Q36 flow."
+          }
+        },
+        {
+          "name": "Q33 — FIND Topic by label",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Topic WHERE label = \\\"{{topic_1}}\\\"\"\n}"
+            },
+            "description": "Topic node lookup by canonical label (case-insensitive match). Get real labels from Q34."
+          }
+        },
+        {
+          "name": "Q34 — TOP_TOPICS",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"TOP_TOPICS LIMIT 10\"\n}"
+            },
+            "description": "Top 10 topics by email_count. Use the returned labels to populate {{topic_1}} and {{topic_2}}."
+          }
+        },
+        {
+          "name": "Q35 — TOP_KEYWORDS",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"TOP_KEYWORDS LIMIT 20\"\n}"
+            },
+            "description": "Top 20 keywords by document frequency. Use returned keywords to populate {{keyword_1}}, {{keyword_2}}, {{keyword_3}}."
+          }
+        },
+        {
+          "name": "Q36 — THREAD (all emails in order)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"THREAD \\\"{{thread_id}}\\\"\"\n}"
+            },
+            "description": "All emails in a thread, chronological order. Thread reconstruction accuracy measured via tree edit distance. Get a real thread_id from Q37."
+          }
+        },
+        {
+          "name": "Q37 — LONGEST_THREADS",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"LONGEST_THREADS LIMIT 10\"\n}"
+            },
+            "description": "Top 10 threads by message count. Copy an id from the response to populate {{thread_id}}."
+          }
+        },
+        {
+          "name": "Q38 — THREAD_PARTICIPANTS",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"THREAD_PARTICIPANTS \\\"{{thread_id}}\\\"\"\n}"
+            },
+            "description": "Unique Person nodes who participated (sent or received) in a thread."
+          }
+        },
+        {
+          "name": "Q39 — FIND Thread WHERE size > 10",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Thread WHERE size > 10\"\n}"
+            },
+            "description": "Threads with more than 10 messages. Supports >, <, >=, <=. Boundary uses explicit operator check (no bisect)."
+          }
+        },
+        {
+          "name": "Q39b — FIND Thread WHERE size >= 5",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"FIND Thread WHERE size >= 5\"\n}"
+            },
+            "description": "Boundary test: >= should include threads of exactly 5 messages. Compare node count with > 4."
+          }
+        },
+        {
+          "name": "Q40 — CONVERSATION_TREE",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/query",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"CONVERSATION_TREE \\\"{{email_id}}\\\"\"\n}"
+            },
+            "description": "Full reply tree rooted at a specific email. Structural accuracy measured via normalised tree edit distance (not Jaccard — tree structure matters)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Eval Scenarios",
+      "description": "Pre-built sequences to validate specific evaluation properties. Run in order.",
+      "item": [
+        {
+          "name": "Bootstrap: get real fixtures",
+          "item": [
+            {
+              "name": "Step 1 — Get real topics",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/query",
+                "header": [{"key": "Content-Type", "value": "application/json"}],
+                "body": {"mode": "raw", "raw": "{\n  \"query\": \"TOP_TOPICS LIMIT 5\"\n}"},
+                "description": "Run this first. Copy returned topic labels into the Collection variables topic_1 and topic_2."
+              }
+            },
+            {
+              "name": "Step 2 — Get real keywords",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/query",
+                "header": [{"key": "Content-Type", "value": "application/json"}],
+                "body": {"mode": "raw", "raw": "{\n  \"query\": \"TOP_KEYWORDS LIMIT 5\"\n}"},
+                "description": "Copy returned keywords into keyword_1, keyword_2, keyword_3."
+              }
+            },
+            {
+              "name": "Step 3 — Get real thread id",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/query",
+                "header": [{"key": "Content-Type", "value": "application/json"}],
+                "body": {"mode": "raw", "raw": "{\n  \"query\": \"LONGEST_THREADS LIMIT 1\"\n}"},
+                "description": "Copy the returned thread id into the {{thread_id}} variable."
+              }
+            },
+            {
+              "name": "Step 4 — Confirm engine stats",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/engine/stats",
+                "description": "Confirm all 4 indexes built and graph has expected node/edge counts."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stability test: run Q1 x 10",
+          "description": "Run this request 10 times. Then call GET /eval/stability/hnsw/1 to see recall and NDCG stddev.",
+          "item": [
+            {
+              "name": "Q1 (run 10 times for stability)",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/query",
+                "header": [{"key": "Content-Type", "value": "application/json"}],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"query\": \"EXPAND \\\"{{email_1}}\\\" DEPTH 1 EDGE_TYPE COMMUNICATES_WITH\"\n}"
+                },
+                "description": "Run this 10 times using Postman Runner. Then check /eval/stability/hnsw/1 for stddev_recall and stddev_ndcg."
+              }
+            },
+            {
+              "name": "Check HNSW Q1 stability",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/eval/stability/hnsw/1",
+                "description": "After 10 runs of Q1, this shows stddev_recall and stddev_ndcg for hnsw vs nsg. An algo with stddev_recall 0.01 is preferable to one with 0.08."
+              }
+            }
+          ]
+        },
+        {
+          "name": "K-clip detection",
+          "description": "Run several HNSW queries, then check the clip rate. If > 30%, K=10 is too large for the dataset.",
+          "item": [
+            {
+              "name": "Run Q1–Q4 to accumulate clips",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/query",
+                "header": [{"key": "Content-Type", "value": "application/json"}],
+                "body": {"mode": "raw", "raw": "{\n  \"query\": \"EXPAND \\\"{{email_1}}\\\" DEPTH 1 EDGE_TYPE COMMUNICATES_WITH\"\n}"},
+                "description": "Run this and Q2–Q4. Nodes with < 10 true neighbours cause a clip."
+              }
+            },
+            {
+              "name": "Check clip rate",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/eval/clip-rate",
+                "description": "If hnsw clip rate > 0.30, reduce FAMILY_K['hnsw'] in normalization_config."
+              }
+            }
+          ]
+        },
+        {
+          "name": "LSH is_ranked=False verification",
+          "description": "Q19–Q24 should show no NDCG in metrics (is_ranked=False for lsh and simhash).",
+          "item": [
+            {
+              "name": "Q19 — check no NDCG in traces",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/query",
+                "header": [{"key": "Content-Type", "value": "application/json"}],
+                "body": {"mode": "raw", "raw": "{\n  \"query\": \"FIND Email WHERE keyword = \\\"{{keyword_1}}\\\" LIMIT 50\"\n}"},
+                "description": "In the response, check meta.algo_traces[0].is_ranked = false and meta.algo_traces[0].metrics does NOT contain ndcg_at_k. recall_at_k and precision_at_k should be present."
+              }
+            }
+          ]
+        },
+        {
+          "name": "ALL_PATHS depth cap verification",
+          "description": "Verify that requesting MAX_DEPTH > 4 is capped to 4 by normalization_config.",
+          "item": [
+            {
+              "name": "Q14 — request depth 6 (expect cap to 4)",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/query",
+                "header": [{"key": "Content-Type", "value": "application/json"}],
+                "body": {"mode": "raw", "raw": "{\n  \"query\": \"ALL_PATHS \\\"{{email_1}}\\\" \\\"{{email_3}}\\\" MAX_DEPTH 6\"\n}"},
+                "description": "meta.depth_capped should be true. The actual search runs at depth 4, same as ground truth."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
