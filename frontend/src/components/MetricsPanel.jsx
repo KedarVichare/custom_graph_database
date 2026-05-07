@@ -110,7 +110,6 @@ function QueryTraceSection({ queryTrace }) {
 
 export default function MetricsPanel() {
   const { meta, rfNodes, rfEdges, expandedIds, error } = useGraphStore();
-  const [collapsed, setCollapsed] = useState(false);
 
   if (!meta && !error) {
     return (
@@ -121,87 +120,82 @@ export default function MetricsPanel() {
   }
 
   return (
-    <div className={`metrics-panel ${collapsed ? 'collapsed' : ''}`}>
-      <div className="panel-header" onClick={() => setCollapsed(!collapsed)}>
+    <div className="metrics-panel">
+      <div className="panel-header">
         <h2>Metrics</h2>
-        <span className="collapse-btn">{collapsed ? '\u25B6' : '\u25BC'}</span>
       </div>
 
-      {!collapsed && (
-        <div className="metrics-body">
-          {error && <div className="error-banner">{error}</div>}
+      <div className="metrics-body">
+        {error && <div className="error-banner">{error}</div>}
 
-          <div className="metrics-section">
-            <h4>Graph Summary</h4>
-            <MetricRow label="Nodes" value={rfNodes.length} />
-            <MetricRow label="Edges" value={rfEdges.length} />
-            <MetricRow label="Expanded nodes" value={expandedIds.size} />
-          </div>
-
-          {meta && (
-            <>
-              <div className="metrics-section">
-                <h4>Query Info</h4>
-                <MetricRow label="Type" value={meta.query_type} />
-                <MetricRow label="Family" value={meta.algo_family} />
-                <MetricRow label="Total time" value={meta.time_ms} unit="ms" />
-                <MetricRow label="Node count" value={meta.node_count} />
-                <MetricRow label="Edge count" value={meta.edge_count} />
-                {meta.primary_algo && <MetricRow label="Primary algo" value={meta.primary_algo} />}
-                {meta.secondary_algo && <MetricRow label="Secondary algo" value={meta.secondary_algo} />}
-                {meta.ground_truth_count !== undefined && (
-                  <MetricRow label="Ground truth size" value={meta.ground_truth_count} />
-                )}
-                {meta.ground_truth_clipped && (
-                  <MetricRow label="GT clipped" value="Yes" highlight />
-                )}
-                {meta.ground_truth_k_used !== undefined && (
-                  <MetricRow label="GT K used" value={meta.ground_truth_k_used} />
-                )}
-              </div>
-
-              {meta.algo_traces?.length > 0 && (
-                <div className="metrics-section">
-                  <h4>Algorithm Traces</h4>
-                  {meta.algo_traces.map((trace, i) => (
-                    <AlgoTraceCard key={trace.algo || i} trace={trace} index={i} />
-                  ))}
-                </div>
-              )}
-
-              <ComparisonSection comparison={meta.algo_comparison} />
-              <QueryTraceSection queryTrace={meta.query_trace} />
-
-              {meta.metrics && (
-                <div className="metrics-section">
-                  <h4>Evaluation Metrics</h4>
-                  {Object.entries(meta.metrics).map(([block, values]) => (
-                    <div key={block} className="eval-block">
-                      <h5>{block.replace(/_/g, ' ')}</h5>
-                      {typeof values === 'object' && values !== null && !Array.isArray(values) ? (
-                        Object.entries(values).map(([k, v]) => (
-                          <MetricRow key={k} label={k} value={v} />
-                        ))
-                      ) : (
-                        <MetricRow label={block} value={values} />
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {meta.path_count !== undefined && (
-                <div className="metrics-section">
-                  <h4>Path Info</h4>
-                  <MetricRow label="Paths found" value={meta.path_count} />
-                  <MetricRow label="Max depth used" value={meta.max_depth_used} />
-                  {meta.depth_capped && <MetricRow label="Depth capped" value="Yes" highlight />}
-                </div>
-              )}
-            </>
-          )}
+        <div className="metrics-section">
+          <h4>Graph Summary</h4>
+          <MetricRow label="Nodes" value={rfNodes.length} />
+          <MetricRow label="Edges" value={rfEdges.length} />
+          <MetricRow label="Expanded nodes" value={expandedIds.size} />
         </div>
-      )}
+
+        {meta && (
+          <>
+            <div className="metrics-section">
+              <h4>Query Info</h4>
+              <MetricRow label="Type" value={meta.query_type} />
+              <MetricRow label="Family" value={meta.algo_family} />
+              <MetricRow label="Total time" value={meta.time_ms} unit="ms" />
+              <MetricRow label="Node count" value={meta.node_count} />
+              <MetricRow label="Edge count" value={meta.edge_count} />
+              {meta.primary_algo && <MetricRow label="Primary algo" value={meta.primary_algo} />}
+              {meta.secondary_algo && <MetricRow label="Secondary algo" value={meta.secondary_algo} />}
+              {meta.ground_truth_count !== undefined && (
+                <MetricRow label="Ground truth size" value={meta.ground_truth_count} />
+              )}
+              {meta.ground_truth_clipped && <MetricRow label="GT clipped" value="Yes" highlight />}
+              {meta.ground_truth_k_used !== undefined && (
+                <MetricRow label="GT K used" value={meta.ground_truth_k_used} />
+              )}
+            </div>
+
+            {meta.algo_traces?.length > 0 && (
+              <div className="metrics-section">
+                <h4>Algorithm Traces</h4>
+                {meta.algo_traces.map((trace, i) => (
+                  <AlgoTraceCard key={trace.algo || i} trace={trace} index={i} />
+                ))}
+              </div>
+            )}
+
+            <ComparisonSection comparison={meta.algo_comparison} />
+            <QueryTraceSection queryTrace={meta.query_trace} />
+
+            {meta.metrics && (
+              <div className="metrics-section">
+                <h4>Evaluation Metrics</h4>
+                {Object.entries(meta.metrics).map(([block, values]) => (
+                  <div key={block} className="eval-block">
+                    <h5>{block.replace(/_/g, ' ')}</h5>
+                    {typeof values === 'object' && values !== null && !Array.isArray(values) ? (
+                      Object.entries(values).map(([k, v]) => (
+                        <MetricRow key={k} label={k} value={v} />
+                      ))
+                    ) : (
+                      <MetricRow label={block} value={values} />
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {meta.path_count !== undefined && (
+              <div className="metrics-section">
+                <h4>Path Info</h4>
+                <MetricRow label="Paths found" value={meta.path_count} />
+                <MetricRow label="Max depth used" value={meta.max_depth_used} />
+                {meta.depth_capped && <MetricRow label="Depth capped" value="Yes" highlight />}
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
