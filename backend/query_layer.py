@@ -50,6 +50,7 @@ HNSW family  (Q1–Q10)  — neighbor traversal, depth 1-3
   Q7   EXPAND <email> DEPTH 1 EDGE_TYPE COMMUNICATES_WITH TARGET <email>
   Q8   EXTERNAL_CONTACTS <email>
   Q9   MUTUAL_CONTACTS <email> <email>
+    Q10  RECEIVED_EMAILS <email> LIMIT <n>
   Q10  EXPAND <email> DEPTH 1 EDGE_TYPE COMMUNICATES_WITH BEFORE/AFTER <date>
 
 ScaNN family  (Q11–Q18)  — path + cluster

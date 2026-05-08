@@ -98,7 +98,7 @@ logger = logging.getLogger(__name__)
 # Bump this string whenever index data structures change in code but the graph
 # data files have not changed.  Format: "vN" where N is a monotonic integer.
 # This prevents loading a structurally incompatible pickle after a code change.
-CACHE_VERSION: str = "v1"
+CACHE_VERSION: str = "v3"
 
 # Cache directory: index_cache/ sibling of this file.
 _CACHE_DIR: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index_cache")

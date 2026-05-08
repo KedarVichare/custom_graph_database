@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useGraphStore } from '../store/graphStore';
 
 function formatValue(value) {
@@ -24,16 +24,20 @@ function MetricRow({ label, value, unit = '', highlight = false }) {
   );
 }
 
+function pickPrimaryTrace(meta) {
+  if (!meta?.algo_traces?.length) return null;
+  return meta.algo_traces[0];
+}
+
 function AlgoTraceCard({ trace, index }) {
-  const [open, setOpen] = useState(index === 0);
+  const isOpen = index === 0;
   return (
     <div className="algo-trace-card">
-      <button className="trace-header" onClick={() => setOpen(!open)}>
+      <div className="trace-header">
         <span className="trace-algo">{trace.algo}</span>
         <span className="trace-time">{trace.time_ms?.toFixed(1)}ms</span>
-        <span className="trace-toggle">{open ? '\u25B2' : '\u25BC'}</span>
-      </button>
-      {open && (
+      </div>
+      {isOpen && (
         <div className="trace-body">
           <MetricRow label="Time" value={trace.time_ms} unit="ms" />
           <MetricRow label="Nodes visited" value={trace.nodes_visited || trace.node_count} />
@@ -95,21 +99,9 @@ function ComparisonSection({ comparison }) {
   );
 }
 
-function QueryTraceSection({ queryTrace }) {
-  if (!queryTrace) return null;
-  return (
-    <div className="metrics-section">
-      <h4>Query Trace</h4>
-      <MetricRow label="Backend compute" value={queryTrace.backend_compute_ms} unit="ms" />
-      <MetricRow label="Serialization" value={queryTrace.serialization_ms} unit="ms" />
-      <MetricRow label="Payload" value={queryTrace.payload_bytes} unit="B" />
-      <MetricRow label="Result count" value={queryTrace.result_count} />
-    </div>
-  );
-}
-
 export default function MetricsPanel() {
-  const { meta, rfNodes, rfEdges, expandedIds, error } = useGraphStore();
+  const { meta, error, rfNodes, rfEdges, expandedIds } = useGraphStore();
+  const primaryTrace = pickPrimaryTrace(meta);
 
   if (!meta && !error) {
     return (
@@ -129,10 +121,20 @@ export default function MetricsPanel() {
         {error && <div className="error-banner">{error}</div>}
 
         <div className="metrics-section">
+          <h4>Global Metrics</h4>
+          <MetricRow label="Latency" value={meta?.time_ms} unit="ms" />
+          <MetricRow label="Nodes visited" value={primaryTrace?.nodes_visited || primaryTrace?.node_count} />
+          <MetricRow label="Edges examined" value={primaryTrace?.edges_examined} />
+          <MetricRow label="Result count" value={meta?.query_trace?.result_count ?? meta?.node_count} />
+          <MetricRow label="Algorithm" value={meta?.primary_algo || meta?.algo_family} />
+          <MetricRow label="Payload size" value={meta?.query_trace?.payload_bytes} unit="B" />
+        </div>
+
+        <div className="metrics-section">
           <h4>Graph Summary</h4>
           <MetricRow label="Nodes" value={rfNodes.length} />
           <MetricRow label="Edges" value={rfEdges.length} />
-          <MetricRow label="Expanded nodes" value={expandedIds.size} />
+          <MetricRow label="Expanded" value={expandedIds.size} />
         </div>
 
         {meta && (
@@ -141,17 +143,13 @@ export default function MetricsPanel() {
               <h4>Query Info</h4>
               <MetricRow label="Type" value={meta.query_type} />
               <MetricRow label="Family" value={meta.algo_family} />
-              <MetricRow label="Total time" value={meta.time_ms} unit="ms" />
-              <MetricRow label="Node count" value={meta.node_count} />
-              <MetricRow label="Edge count" value={meta.edge_count} />
+              <MetricRow label="Time" value={meta.time_ms} unit="ms" />
+              <MetricRow label="Nodes returned" value={meta.node_count} />
+              <MetricRow label="Edges returned" value={meta.edge_count} />
               {meta.primary_algo && <MetricRow label="Primary algo" value={meta.primary_algo} />}
               {meta.secondary_algo && <MetricRow label="Secondary algo" value={meta.secondary_algo} />}
               {meta.ground_truth_count !== undefined && (
-                <MetricRow label="Ground truth size" value={meta.ground_truth_count} />
-              )}
-              {meta.ground_truth_clipped && <MetricRow label="GT clipped" value="Yes" highlight />}
-              {meta.ground_truth_k_used !== undefined && (
-                <MetricRow label="GT K used" value={meta.ground_truth_k_used} />
+                <MetricRow label="Ground truth" value={meta.ground_truth_count} />
               )}
             </div>
 
@@ -164,33 +162,14 @@ export default function MetricsPanel() {
               </div>
             )}
 
-            <ComparisonSection comparison={meta.algo_comparison} />
-            <QueryTraceSection queryTrace={meta.query_trace} />
+            <ComparisonSection comparison={meta?.algo_comparison} />
 
-            {meta.metrics && (
+            {meta.query_trace && (
               <div className="metrics-section">
-                <h4>Evaluation Metrics</h4>
-                {Object.entries(meta.metrics).map(([block, values]) => (
-                  <div key={block} className="eval-block">
-                    <h5>{block.replace(/_/g, ' ')}</h5>
-                    {typeof values === 'object' && values !== null && !Array.isArray(values) ? (
-                      Object.entries(values).map(([k, v]) => (
-                        <MetricRow key={k} label={k} value={v} />
-                      ))
-                    ) : (
-                      <MetricRow label={block} value={values} />
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {meta.path_count !== undefined && (
-              <div className="metrics-section">
-                <h4>Path Info</h4>
-                <MetricRow label="Paths found" value={meta.path_count} />
-                <MetricRow label="Max depth used" value={meta.max_depth_used} />
-                {meta.depth_capped && <MetricRow label="Depth capped" value="Yes" highlight />}
+                <h4>Query Trace</h4>
+                <MetricRow label="Backend compute" value={meta.query_trace.backend_compute_ms} unit="ms" />
+                <MetricRow label="Serialization" value={meta.query_trace.serialization_ms} unit="ms" />
+                <MetricRow label="Payload" value={meta.query_trace.payload_bytes} unit="B" />
               </div>
             )}
           </>

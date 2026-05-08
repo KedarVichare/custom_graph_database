@@ -390,6 +390,7 @@ class GraphHelpers:
         start_id: str,
         goal_id: str,
         allowed: set[str] | None = None,
+        edge_types: set[str] | None = None,
         max_depth: int = 8,
     ) -> tuple[list[str], list[str], int, int]:
         if not start_id or not goal_id:
@@ -409,6 +410,9 @@ class GraphHelpers:
             for entries in (self.g.get_forward_adj(nid), self.g.get_reverse_adj(nid)):
                 for eid, nbr, _ in entries:
                     edges_examined += 1
+                    edge = self.g.get_edge(eid) or {}
+                    if edge_types and edge.get("type") not in edge_types:
+                        continue
                     if allowed is not None and nbr not in allowed and nbr != goal_id:
                         continue
                     if nbr in visited:

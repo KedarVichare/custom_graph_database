@@ -47,6 +47,10 @@ class QueryParser:
         if m:
             return ParsedQuery("EXTERNAL_CONTACTS", {"email": m.group(1)}, raw=text)
 
+        m = self._q(r'RECEIVED_EMAILS\s+"([^"]+)"(?:\s+LIMIT\s+(\d+))?', text)
+        if m:
+            return ParsedQuery("RECEIVED_EMAILS", {"email": m.group(1), "limit": int(m.group(2)) if m.group(2) else 50}, raw=text)
+
         m = self._q(r'MUTUAL_CONTACTS\s+"([^"]+)"\s+"([^"]+)"', text)
         if m:
             return ParsedQuery("MUTUAL_CONTACTS", {"email1": m.group(1), "email2": m.group(2)}, raw=text)

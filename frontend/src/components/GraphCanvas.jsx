@@ -3,7 +3,6 @@ import {
   ReactFlow,
   Background,
   Controls,
-  MiniMap,
   useReactFlow,
 } from '@xyflow/react';
 import { useGraphStore } from '../store/graphStore';
@@ -11,15 +10,31 @@ import { postQuery } from '../api/client';
 import { nodeTypes } from './CustomNodes';
 import Toolbar from './Toolbar';
 
-const miniMapNodeColor = (node) => node.data?.color || '#94a3b8';
-
 export default function GraphCanvas() {
-  const { rfNodes, rfEdges, onNodesChange, onEdgesChange, expandWithResult, setLoading, setError, isLoading } = useGraphStore();
+  const { rfNodes, rfEdges, onNodesChange, onEdgesChange, expandWithResult, setLoading, setError, isLoading, setActiveNode, setActiveEdge, setExpansionPage } = useGraphStore();
   const { fitView, setCenter } = useReactFlow();
   const lastExpand = useRef(0);
   const expandingRef = useRef(false);
 
   const handleNodeClick = useCallback(
+    (_event, node) => {
+      if (node?.data?.pagerDir) {
+        setExpansionPage(node.data.parentId, node.data.page);
+        return;
+      }
+      setActiveNode(node.id);
+    },
+    [setActiveNode, setExpansionPage]
+  );
+
+  const handleEdgeClick = useCallback(
+    (_event, edge) => {
+      setActiveEdge(edge.id);
+    },
+    [setActiveEdge]
+  );
+
+  const handleNodeDoubleClick = useCallback(
     async (_event, node) => {
       if (expandingRef.current) return;
       const now = Date.now();
@@ -89,6 +104,8 @@ export default function GraphCanvas() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={handleNodeClick}
+        onNodeDoubleClick={handleNodeDoubleClick}
+        onEdgeClick={handleEdgeClick}
         nodeTypes={nodeTypes}
         fitView
         fitViewOptions={{ padding: 0.3 }}
@@ -101,12 +118,6 @@ export default function GraphCanvas() {
       >
         <Background color="#e2e8f0" gap={24} size={1} />
         <Controls position="bottom-right" />
-        <MiniMap
-          nodeColor={miniMapNodeColor}
-          maskColor="rgba(255, 255, 255, 0.75)"
-          style={{ backgroundColor: '#f8fafc' }}
-          position="bottom-left"
-        />
       </ReactFlow>
     </div>
   );

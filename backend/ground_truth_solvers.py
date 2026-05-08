@@ -218,7 +218,10 @@ class _ScaNNGroundTruth(GraphHelpers):
             return GroundTruthResult(family="scann", k_used=0)
 
         path, _, nodes_visited, _ = self.bfs_path(
-            from_id, to_id, max_depth=max_depth
+            from_id,
+            to_id,
+            edge_types={"COMMUNICATES_WITH"},
+            max_depth=max_depth,
         )
 
         k_used    = len(path)

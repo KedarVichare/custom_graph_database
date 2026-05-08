@@ -10,8 +10,15 @@ const NODE_COLORS = {
   default: '#94a3b8',
 };
 
+const PATH_ROLE_COLORS = {
+  Source: '#16a34a',
+  Target: '#dc2626',
+  Intermediate: '#2563eb',
+};
+
 const V_GAP = 160;
 const H_GAP = 170;
+const EXPANSION_PAGE_SIZE = 10;
 
 function getNodeLabel(node) {
   const t = node.type;
@@ -35,6 +42,9 @@ function getNodeSublabel(node) {
 }
 
 function makeRfNode(node, position, extra = {}) {
+  const roleColor = extra.pathRole ? PATH_ROLE_COLORS[extra.pathRole] : null;
+  const driftColor = extra.driftColor || node.drift_color || null;
+  const driftStage = extra.driftStage || node.drift_stage || null;
   return {
     id: node.id,
     type: 'graphNode',
@@ -44,10 +54,36 @@ function makeRfNode(node, position, extra = {}) {
       label: getNodeLabel(node),
       sublabel: getNodeSublabel(node),
       nodeType: node.type,
-      color: NODE_COLORS[node.type] || NODE_COLORS.default,
+      color: roleColor || driftColor || NODE_COLORS[node.type] || NODE_COLORS.default,
+      sizeWeight: node.topic_interest_weight || node.total_interest_weight || 0,
+      driftStage,
       ...extra,
     },
   };
+}
+
+function driftLayout(allNodes, apiEdges, meta, centerX = 0, startY = 0) {
+  if (!meta?.drift_threads?.length) {
+    return treeLayout(allNodes, apiEdges, centerX, startY);
+  }
+
+  const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+  const positioned = [];
+
+  meta.drift_threads.forEach((thread, rowIndex) => {
+    const ids = thread.email_ids || [];
+    if (!ids.length) return;
+    const totalW = (ids.length - 1) * H_GAP;
+    const sx = centerX - totalW / 2;
+    const y = startY + rowIndex * V_GAP;
+
+    ids.forEach((nid, i) => {
+      const node = nodeMap.get(nid);
+      if (node) positioned.push(makeRfNode(node, { x: sx + i * H_GAP, y }));
+    });
+  });
+
+  return positioned;
 }
 
 /**
@@ -159,8 +195,84 @@ function treeLayout(allNodes, apiEdges, centerX = 0, startY = 0) {
   return positioned;
 }
 
-function buildEdges(apiEdges, knownNodeIds) {
+function pathLayout(allNodes, apiEdges, pathMeta, centerX = 0, startY = 0) {
+  const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+  const orderedIds = pathMeta?.exists
+    ? pathMeta.node_ids
+    : [pathMeta?.source_id, pathMeta?.target_id].filter(Boolean);
+
+  if (orderedIds.length === 0) {
+    return treeLayout(allNodes, apiEdges, centerX, startY);
+  }
+
+  const positioned = [];
+  const stepById = new Map((pathMeta?.steps || []).map((s) => [s.node_id, s]));
+  const totalH = (orderedIds.length - 1) * V_GAP;
+  const topY = startY - totalH / 2;
+
+  orderedIds.forEach((nid, i) => {
+    const node = nodeMap.get(nid);
+    if (!node) return;
+    const step = stepById.get(nid);
+    let pathRole = step?.role;
+    if (!pathRole && i === 0) pathRole = 'Source';
+    if (!pathRole && i === orderedIds.length - 1) pathRole = 'Target';
+    positioned.push(makeRfNode(node, { x: centerX, y: topY + i * V_GAP }, {
+      pathRole,
+      pathIndex: i,
+      bridgeStrength: step?.bridge_strength,
+      balanceRatio: step?.balance_ratio,
+    }));
+  });
+
+  const used = new Set(orderedIds);
+  const orphans = allNodes.filter((n) => !used.has(n.id));
+  const totalW = (orphans.length - 1) * H_GAP;
+  const sx = centerX - totalW / 2;
+  orphans.forEach((node, i) => {
+    positioned.push(makeRfNode(node, { x: sx + i * H_GAP, y: topY + totalH + V_GAP }));
+  });
+
+  return positioned;
+}
+
+function rankedVerticalLayout(allNodes, centerX = 0, startY = 0) {
+  const sorted = [...allNodes].sort((a, b) => (b.sent_count || 0) - (a.sent_count || 0));
+  return sorted.map((node, i) => (
+    makeRfNode(node, { x: centerX, y: startY + i * V_GAP }, {
+      sizeWeight: node.sent_count || 0,
+    })
+  ));
+}
+
+function similarToLayout(allNodes, meta, centerX = 0, startY = 0) {
+  const seedId = meta?.similar_to?.seed_id;
+  if (!seedId) return treeLayout(allNodes, [], centerX, startY);
+
+  const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+  const ordered = [seedId, ...(meta?.similar_to?.ranking || [])].filter((id) => nodeMap.has(id));
+
+  return ordered.map((nid, i) => {
+    const node = nodeMap.get(nid);
+    return makeRfNode(node, { x: centerX, y: startY + i * V_GAP });
+  });
+}
+
+function buildEdges(apiEdges, knownNodeIds, pathMeta = null) {
   const seen = new Set();
+  const pathEdgeIds = new Set(pathMeta?.edge_ids || []);
+  const pathEdgeEndpoints = new Map((pathMeta?.edge_ids || []).map((edgeId, i) => [
+    edgeId,
+    {
+      source: pathMeta?.node_ids?.[i],
+      target: pathMeta?.node_ids?.[i + 1],
+    },
+  ]));
+  const weights = apiEdges
+    .map((e) => e.weight || 0)
+    .filter((w) => typeof w === 'number' && w > 0);
+  const maxWeight = Math.max(...weights, 1);
+
   return apiEdges
     .filter((e) => {
       if (knownNodeIds && (!knownNodeIds.has(e.source) || !knownNodeIds.has(e.target))) return false;
@@ -169,19 +281,264 @@ function buildEdges(apiEdges, knownNodeIds) {
       seen.add(key);
       return true;
     })
-    .map((e) => ({
-      id: e.id || `${e.source}-${e.target}-${e.type}`,
-      source: e.source,
-      target: e.target,
-      type: 'smoothstep',
-      animated: false,
-      label: e.type?.replace(/_/g, ' ') || '',
-      style: { stroke: '#b0b8c8', strokeWidth: 1.5 },
-      labelStyle: { fontSize: 9, fill: '#64748b', fontWeight: 500 },
-      labelBgStyle: { fill: '#ffffff', fillOpacity: 0.9 },
-      labelBgPadding: [4, 2],
-      data: { ...e },
-    }));
+    .map((e) => {
+      const pathEndpoints = pathEdgeEndpoints.get(e.id);
+      const source = pathEndpoints?.source || e.source;
+      const target = pathEndpoints?.target || e.target;
+      return {
+        id: e.id || `${e.source}-${e.target}-${e.type}`,
+        source,
+        target,
+        type: 'smoothstep',
+        animated: false,
+        label: e.weight ? `${e.type?.replace(/_/g, ' ') || 'EDGE'} ${e.weight}` : (e.type?.replace(/_/g, ' ') || ''),
+        style: {
+          stroke: e.type === 'MATCHES_INTERSECTION'
+            ? '#0f766e'
+            : (pathEdgeIds.has(e.id) ? '#334155' : '#b0b8c8'),
+          strokeWidth: e.weight ? Math.max(2, Math.min(8, 1.5 + (e.weight / maxWeight) * 5)) : 1.5,
+          opacity: e.type === 'COMMUNICATES_WITH' || e.type === 'WORKS_WITH' ? 0.38 : 0.95,
+        },
+        labelStyle: { fontSize: 9, fill: '#475569', fontWeight: 600 },
+        labelBgStyle: { fill: '#ffffff', fillOpacity: 0.92 },
+        labelBgPadding: [4, 2],
+        data: { ...e, isPathEdge: pathEdgeIds.has(e.id) },
+      };
+    });
+}
+
+function collectSubtree(expansionMap, parentId) {
+  const childIds = expansionMap[parentId];
+  if (!childIds || childIds.size === 0) return new Set();
+  const toRemove = new Set();
+  const queue = [...childIds];
+  while (queue.length > 0) {
+    const cid = queue.pop();
+    if (toRemove.has(cid)) continue;
+    toRemove.add(cid);
+    const grandchildren = expansionMap[cid];
+    if (grandchildren) {
+      for (const gc of grandchildren) queue.push(gc);
+    }
+  }
+  return toRemove;
+}
+
+function buildPagedExpansion(state, parentId, page) {
+  const entry = state.expansionPages[parentId];
+  if (!entry) return state;
+
+  const total = entry.allNodes.length;
+  const pageSize = entry.pageSize || EXPANSION_PAGE_SIZE;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.max(0, Math.min(page, pageCount - 1));
+  const visibleCount = Math.min(total, (currentPage + 1) * pageSize);
+  const pageNodes = entry.allNodes.slice(0, visibleCount);
+    const remaining = Math.max(0, total - (start + pageNodes.length)); // Keep remaining calculation
+    const showPager = false; // Disable pager
+
+  const anchor = state.rfNodes.find((n) => n.id === parentId);
+  const cx = anchor?.position?.x ?? 0;
+  const cy = (anchor?.position?.y ?? 0) + V_GAP;
+
+    const count = pageNodes.length; // Adjust count without pager
+  const totalW = (count - 1) * H_GAP;
+  const sx = cx - totalW / 2;
+
+  const toRemove = collectSubtree(state.expansionMap, parentId);
+  const newRfNodes = state.rfNodes
+    .filter((n) => !toRemove.has(n.id))
+    .map((n) => n.id === parentId ? { ...n, data: { ...n.data, _expanded: true } } : n);
+  const newRfEdges = state.rfEdges.filter(
+    (e) => !toRemove.has(e.source) && !toRemove.has(e.target)
+  );
+
+  const laidOut = pageNodes.map((node, i) => (
+    makeRfNode(node, { x: sx + i * H_GAP, y: cy }, {
+      _fadeIndex: i,
+      _pageParent: parentId,
+    })
+  ));
+
+  const allKnownIds = new Set([parentId, ...pageNodes.map((n) => n.id)]);
+  const builtEdges = buildEdges(entry.allEdges, allKnownIds);
+
+
+  const newExpandedIds = new Set(state.expandedIds);
+  newExpandedIds.add(parentId);
+  for (const rid of toRemove) newExpandedIds.delete(rid);
+
+  const newExpansionMap = { ...state.expansionMap };
+  delete newExpansionMap[parentId];
+  for (const rid of toRemove) delete newExpansionMap[rid];
+  newExpansionMap[parentId] = new Set(pageNodes.map((n) => n.id));
+
+  const nextEntry = {
+    ...entry,
+    page: currentPage,
+    pageSize,
+    total,
+    currentChildIds: new Set(pageNodes.map((n) => n.id)),
+  };
+
+  return {
+    ...state,
+      rfNodes: [...newRfNodes, ...laidOut], // Remove pager node
+      rfEdges: [...newRfEdges, ...builtEdges], // Remove pager edge
+    expandedIds: newExpandedIds,
+    expansionMap: newExpansionMap,
+    expansionPages: { ...state.expansionPages, [parentId]: nextEntry },
+    activeNodeId: parentId,
+    activeEdgeId: null,
+  };
+}
+
+function buildIntersectionPage(state, parentId, page) {
+  const entry = state.expansionPages[parentId];
+  if (!entry) return state;
+
+  const total = entry.allNodes.length;
+  const pageSize = entry.pageSize || 10;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.max(0, Math.min(page, pageCount - 1));
+  const visibleCount = Math.min(total, (currentPage + 1) * pageSize);
+  const pageNodes = entry.allNodes.slice(0, visibleCount);
+
+  const parent = state.baseApiNodes.find((n) => n.id === parentId) || state.baseNodes.find((n) => n.id === parentId)?.data;
+  if (!parent) return state;
+
+  const allNodes = [parent, ...pageNodes];
+  const nodeIds = new Set(allNodes.map((n) => n.id));
+  const filteredEdges = entry.allEdges.filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target));
+
+  const rfNodes = treeLayout(allNodes, filteredEdges, 0, 0);
+  const rfEdges = buildEdges(filteredEdges, nodeIds);
+
+  const hasPrev = visibleCount > pageSize;
+  const hasNext = visibleCount < total;
+  if (hasPrev || hasNext) {
+    const parentRf = rfNodes.find((n) => n.id === parentId);
+    const cx = parentRf?.position?.x ?? 0;
+    const cy = (parentRf?.position?.y ?? 0) + V_GAP * 2;
+    const totalW = ((hasPrev ? 1 : 0) + (hasNext ? 1 : 0) - 1) * H_GAP;
+    let sx = cx - totalW / 2;
+
+    if (hasPrev) {
+      const prevId = `pager_prev_${parentId}_${currentPage}`;
+      rfNodes.push({
+        id: prevId,
+        type: 'pagerNode',
+        position: { x: sx, y: cy },
+        data: { symbol: '-', label: 'Previous', pagerDir: 'prev', parentId, page: currentPage - 1 },
+      });
+      rfEdges.push({
+        id: `pager_edge_prev_${parentId}_${currentPage}`,
+        source: parentId,
+        target: prevId,
+        type: 'smoothstep',
+        animated: false,
+        style: { stroke: '#6366F1', strokeWidth: 1.5, strokeDasharray: '4 3', opacity: 0.4 },
+        data: { isPagerEdge: true },
+      });
+      sx += H_GAP;
+    }
+
+    if (hasNext) {
+      const nextId = `pager_next_${parentId}_${currentPage}`;
+      rfNodes.push({
+        id: nextId,
+        type: 'pagerNode',
+        position: { x: sx, y: cy },
+        data: { symbol: '+', label: 'Next', pagerDir: 'next', parentId, page: currentPage + 1 },
+      });
+      rfEdges.push({
+        id: `pager_edge_next_${parentId}_${currentPage}`,
+        source: parentId,
+        target: nextId,
+        type: 'smoothstep',
+        animated: false,
+        style: { stroke: '#6366F1', strokeWidth: 1.5, strokeDasharray: '4 3', opacity: 0.4 },
+        data: { isPagerEdge: true },
+      });
+    }
+  }
+
+  const nextEntry = {
+    ...entry,
+    page: currentPage,
+    currentChildIds: new Set(pageNodes.map((n) => n.id)),
+  };
+
+  return {
+    ...state,
+    rfNodes,
+    rfEdges,
+    expandedIds: new Set(),
+    expansionMap: { [parentId]: new Set(pageNodes.map((n) => n.id)) },
+    expansionPages: { ...state.expansionPages, [parentId]: nextEntry },
+    activeNodeId: parentId,
+    activeEdgeId: null,
+  };
+}
+
+function buildEmailSubgraphState(state, anchorNode, emailNodes, emailEdges, mode) {
+  if (!anchorNode) return state;
+
+  const anchor = {
+    ...anchorNode,
+    type: anchorNode.type || anchorNode.nodeType || 'Person',
+  };
+
+  const anchorRf = state.rfNodes.find((n) => n.id === anchor.id) || makeRfNode(anchor, { x: 0, y: 0 }, { _expanded: false });
+  const cx = anchorRf.position?.x ?? 0;
+  const cy = (anchorRf.position?.y ?? 0) + V_GAP;
+
+  const totalW = (emailNodes.length - 1) * H_GAP;
+  const sx = cx - totalW / 2;
+  const y = cy;
+
+  const laidOut = emailNodes.map((node, i) => {
+    const emailNode = { ...node, type: node.type || node.nodeType || 'Email' };
+    return makeRfNode(emailNode, { x: sx + i * H_GAP, y }, {
+      _fadeIndex: i,
+      _emailMode: mode,
+    });
+  });
+
+  const knownIds = new Set([anchor.id, ...emailNodes.map((n) => n.id)]);
+  const builtEdges = buildEdges(emailEdges, knownIds);
+
+  const emailNodeIds = new Set(laidOut.map((n) => n.id));
+  const emailEdgeIds = new Set(builtEdges.map((e) => e.id));
+
+  const existingNodeIds = new Set(state.rfNodes.map((n) => n.id));
+  const filteredNodes = state.rfNodes.filter((n) => !state.emailSubgraph.nodeIds?.has(n.id));
+  const nextNodes = [
+    ...filteredNodes,
+    ...laidOut.filter((n) => !existingNodeIds.has(n.id)),
+  ];
+
+  const existingEdgeIds = new Set(state.rfEdges.map((e) => e.id));
+  const filteredEdges = state.rfEdges.filter((e) => !state.emailSubgraph.edgeIds?.has(e.id));
+  const nextEdges = [
+    ...filteredEdges,
+    ...builtEdges.filter((e) => !existingEdgeIds.has(e.id)),
+  ];
+
+  return {
+    ...state,
+    rfNodes: nextNodes,
+    rfEdges: nextEdges,
+    activeNodeId: anchor.id,
+    activeEdgeId: null,
+    emailSubgraph: {
+      active: true,
+      mode,
+      anchorId: anchor.id,
+      nodeIds: emailNodeIds,
+      edgeIds: emailEdgeIds,
+    },
+  };
 }
 
 export const useGraphStore = create((set, get) => ({
@@ -193,7 +550,16 @@ export const useGraphStore = create((set, get) => ({
   baseApiEdges: [],
   expandedIds: new Set(),
   expansionMap: {},
+  expansionPages: {},
+  emailSubgraph: {
+    active: false,
+    mode: null,
+    anchorId: null,
+    nodeIds: new Set(),
+    edgeIds: new Set(),
+  },
   activeNodeId: null,
+  activeEdgeId: null,
 
   lastQuery: '',
   lastQueryId: null,
@@ -206,12 +572,122 @@ export const useGraphStore = create((set, get) => ({
   setSchema: (schema) => set({ schema }),
   setLoading: (v) => set({ isLoading: v }),
   setError: (e) => set({ error: e }),
+  setActiveNode: (nodeId) => set({ activeNodeId: nodeId, activeEdgeId: null }),
+  setActiveEdge: (edgeId) => set({ activeEdgeId: edgeId, activeNodeId: null }),
+  setExpansionPage: (parentId, page) => set((state) => {
+    const entry = state.expansionPages[parentId];
+    if (entry?.layout === 'tree') {
+      return buildIntersectionPage(state, parentId, page);
+    }
+    return buildPagedExpansion(state, parentId, page);
+  }),
+  openEmailSubgraph: (anchorNode, emailNodes, emailEdges, mode) => set((state) => {
+    const nextState = buildEmailSubgraphState(state, anchorNode, emailNodes, emailEdges, mode);
+    return nextState;
+  }),
+  closeEmailSubgraph: () => set((state) => {
+    if (!state.emailSubgraph.active) return state;
+    const nodeIds = state.emailSubgraph.nodeIds || new Set();
+    const edgeIds = state.emailSubgraph.edgeIds || new Set();
+    return {
+      ...state,
+      rfNodes: state.rfNodes.filter((n) => !nodeIds.has(n.id)),
+      rfEdges: state.rfEdges.filter((e) => !edgeIds.has(e.id)),
+      emailSubgraph: {
+        active: false,
+        mode: null,
+        anchorId: null,
+        nodeIds: new Set(),
+        edgeIds: new Set(),
+      },
+    };
+  }),
 
   setQueryResult: (apiNodes, apiEdges, meta, query, queryId) => {
-    const allNodes = fillMissingNodes(apiNodes, apiEdges);
+    const visibleApiNodes = apiNodes.filter((node) => node.type !== 'IntersectionFilter');
+    const intersectionNodeIds = new Set(
+      apiNodes
+        .filter((node) => node.type === 'IntersectionFilter')
+        .map((node) => node.id)
+    );
+    const visibleApiEdges = apiEdges.filter((edge) =>
+      !intersectionNodeIds.has(edge.source) && !intersectionNodeIds.has(edge.target)
+    );
+    if (meta?.intersection?.parent_id) {
+      const parentId = meta.intersection.parent_id;
+      const parentNode = apiNodes.find((n) => n.id === parentId);
+      const orderedIds = (meta.intersection.ranking || []).map((r) => r.id);
+      const personNodes = visibleApiNodes
+        .filter((n) => n.id !== parentId)
+        .sort((a, b) => orderedIds.indexOf(a.id) - orderedIds.indexOf(b.id));
+
+      set((state) => {
+        const baseApiNodes = [parentNode, ...personNodes].filter(Boolean);
+        const entry = {
+          allNodes: personNodes,
+          allEdges: apiEdges,
+          page: 0,
+          pageSize: 10,
+          total: personNodes.length,
+          currentChildIds: new Set(),
+          layout: 'tree',
+        };
+
+        const draft = {
+          ...state,
+          baseApiNodes,
+          baseApiEdges: apiEdges,
+          expandedIds: new Set(),
+          expansionMap: {},
+          expansionPages: { [parentId]: entry },
+          emailSubgraph: {
+            active: false,
+            mode: null,
+            anchorId: null,
+            nodeIds: new Set(),
+            edgeIds: new Set(),
+          },
+          activeNodeId: parentId,
+          activeEdgeId: null,
+          meta,
+          lastQuery: query,
+          lastQueryId: queryId,
+          error: meta?.error || null,
+          queryHistory: [
+            { query, queryId, timestamp: Date.now(), nodeCount: baseApiNodes.length, edgeCount: apiEdges.length },
+            ...state.queryHistory.slice(0, 19),
+          ],
+        };
+
+        const paged = buildIntersectionPage(draft, parentId, 0);
+        return {
+          ...paged,
+          baseNodes: paged.rfNodes,
+          baseEdges: paged.rfEdges,
+        };
+      });
+      return;
+    }
+
+    let allNodes = fillMissingNodes(visibleApiNodes, visibleApiEdges);
     const allNodeIds = new Set(allNodes.map((n) => n.id));
-    const rfNodes = treeLayout(allNodes, apiEdges);
-    const rfEdges = buildEdges(apiEdges, allNodeIds);
+    if (meta?.query_type === 'TOP_COMMUNICATORS') {
+      allNodes = allNodes.map((node) => (
+        node.type === 'Person'
+          ? { ...node, sizeWeight: node.sent_count || 0 }
+          : node
+      ));
+    }
+    const rfNodes = meta?.path
+      ? pathLayout(allNodes, visibleApiEdges, meta.path)
+      : (meta?.drift_layout === 'horizontal'
+        ? driftLayout(allNodes, visibleApiEdges, meta)
+        : (meta?.query_type === 'TOP_COMMUNICATORS'
+          ? rankedVerticalLayout(allNodes)
+          : (meta?.query_type === 'SIMILAR_TO'
+            ? similarToLayout(allNodes, meta)
+            : treeLayout(allNodes, visibleApiEdges))));
+    const rfEdges = buildEdges(visibleApiEdges, allNodeIds, meta?.path);
 
     set((state) => ({
       rfNodes,
@@ -219,16 +695,25 @@ export const useGraphStore = create((set, get) => ({
       baseNodes: rfNodes,
       baseEdges: rfEdges,
       baseApiNodes: allNodes,
-      baseApiEdges: apiEdges,
+      baseApiEdges: visibleApiEdges,
       expandedIds: new Set(),
       expansionMap: {},
+      expansionPages: {},
+      emailSubgraph: {
+        active: false,
+        mode: null,
+        anchorId: null,
+        nodeIds: new Set(),
+        edgeIds: new Set(),
+      },
       activeNodeId: null,
+      activeEdgeId: null,
       meta,
       lastQuery: query,
       lastQueryId: queryId,
       error: meta?.error || null,
       queryHistory: [
-        { query, queryId, timestamp: Date.now(), nodeCount: allNodes.length, edgeCount: apiEdges.length },
+        { query, queryId, timestamp: Date.now(), nodeCount: allNodes.length, edgeCount: visibleApiEdges.length },
         ...state.queryHistory.slice(0, 19),
       ],
     }));
@@ -251,43 +736,22 @@ export const useGraphStore = create((set, get) => ({
       return;
     }
 
-    const anchor = state.rfNodes.find((n) => n.id === anchorNodeId);
-    const cx = anchor?.position?.x ?? 0;
-    const cy = (anchor?.position?.y ?? 0) + V_GAP;
+    const nextPages = {
+      ...state.expansionPages,
+      [anchorNodeId]: {
+        allNodes: freshNodes,
+        allEdges: freshEdges,
+        page: 0,
+        pageSize: EXPANSION_PAGE_SIZE,
+        total: freshNodes.length,
+        currentChildIds: new Set(),
+      },
+    };
 
-    const totalW = (freshNodes.length - 1) * H_GAP;
-    const sx = cx - totalW / 2;
-
-    const existingPositions = {};
-    state.rfNodes.forEach((n) => { existingPositions[n.id] = n.position; });
-
-    const laidOut = freshNodes.map((node, i) => {
-      const existing = existingPositions[node.id];
-      if (existing) return makeRfNode(node, existing);
-      return makeRfNode(node, { x: sx + i * H_GAP, y: cy });
-    });
-
-    const allKnownIds = new Set([...existingNodeIds, ...freshNodes.map((n) => n.id)]);
-    const builtEdges = buildEdges(freshEdges, allKnownIds);
-
-    const newExpandedIds = new Set(state.expandedIds);
-    newExpandedIds.add(anchorNodeId);
-
-    const childIds = new Set(freshNodes.map((n) => n.id));
-    const newExpansionMap = { ...state.expansionMap, [anchorNodeId]: childIds };
-
-    const updatedNodes = state.rfNodes.map((n) =>
-      n.id === anchorNodeId ? { ...n, data: { ...n.data, _expanded: true } } : n
-    );
-
-    set({
-      rfNodes: [...updatedNodes, ...laidOut],
-      rfEdges: [...state.rfEdges, ...builtEdges],
-      expandedIds: newExpandedIds,
-      expansionMap: newExpansionMap,
-      activeNodeId: anchorNodeId,
+    set((prev) => ({
+      ...buildPagedExpansion({ ...prev, expansionPages: nextPages }, anchorNodeId, 0),
       meta,
-    });
+    }));
   },
 
   collapseNode: (nodeId) => {
@@ -322,12 +786,18 @@ export const useGraphStore = create((set, get) => ({
     delete newExpansionMap[nodeId];
     for (const rid of toRemove) delete newExpansionMap[rid];
 
+    const newExpansionPages = { ...state.expansionPages };
+    delete newExpansionPages[nodeId];
+    for (const rid of toRemove) delete newExpansionPages[rid];
+
     set({
       rfNodes: newRfNodes,
       rfEdges: newRfEdges,
       expandedIds: newExpandedIds,
       expansionMap: newExpansionMap,
+      expansionPages: newExpansionPages,
       activeNodeId: nodeId,
+      activeEdgeId: null,
     });
   },
 
@@ -338,7 +808,16 @@ export const useGraphStore = create((set, get) => ({
       rfEdges: state.baseEdges,
       expandedIds: new Set(),
       expansionMap: {},
+      expansionPages: {},
+      emailSubgraph: {
+        active: false,
+        mode: null,
+        anchorId: null,
+        nodeIds: new Set(),
+        edgeIds: new Set(),
+      },
       activeNodeId: null,
+      activeEdgeId: null,
       meta: null,
     });
   },
@@ -353,7 +832,16 @@ export const useGraphStore = create((set, get) => ({
       baseApiEdges: [],
       expandedIds: new Set(),
       expansionMap: {},
+      expansionPages: {},
+      emailSubgraph: {
+        active: false,
+        mode: null,
+        anchorId: null,
+        nodeIds: new Set(),
+        edgeIds: new Set(),
+      },
       activeNodeId: null,
+      activeEdgeId: null,
       meta: null,
       lastQuery: '',
       lastQueryId: null,

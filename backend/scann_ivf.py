@@ -53,6 +53,8 @@ class ScaNNIVFIndex(GraphHelpers):
         self.bridge_nodes: dict[tuple[str, str], set[str]] = defaultdict(set)
         self._build()
 
+    PATH_EDGE_TYPES = {"COMMUNICATES_WITH"}
+
     # ──────────────────────────────────────────────────────────────────────────
     # Index construction
     # ──────────────────────────────────────────────────────────────────────────
@@ -104,8 +106,18 @@ class ScaNNIVFIndex(GraphHelpers):
                 candidates |= self.bridge_nodes.get(key, set())
         best: tuple = ([], [], 0, 0)
         for bridge in list(candidates)[:25]:
-            p1, e1, nv1, ee1 = self.bfs_path(start_id, bridge, max_depth=max_depth)
-            p2, e2, nv2, ee2 = self.bfs_path(bridge, goal_id, max_depth=max_depth)
+            p1, e1, nv1, ee1 = self.bfs_path(
+                start_id,
+                bridge,
+                edge_types=self.PATH_EDGE_TYPES,
+                max_depth=max_depth,
+            )
+            p2, e2, nv2, ee2 = self.bfs_path(
+                bridge,
+                goal_id,
+                edge_types=self.PATH_EDGE_TYPES,
+                max_depth=max_depth,
+            )
             if p1 and p2:
                 nodes = p1 + p2[1:]
                 edges = e1 + e2
@@ -114,7 +126,12 @@ class ScaNNIVFIndex(GraphHelpers):
                     best = cur
         if best[0]:
             return best
-        return self.bfs_path(start_id, goal_id, max_depth=max_depth)
+        return self.bfs_path(
+            start_id,
+            goal_id,
+            edge_types=self.PATH_EDGE_TYPES,
+            max_depth=max_depth,
+        )
 
     def _ivf_route(self, start_id: str, goal_id: str, max_depth: int):
         """
@@ -129,7 +146,13 @@ class ScaNNIVFIndex(GraphHelpers):
         allowed: set[str] = {start_id, goal_id}
         for tid in probes:
             allowed |= self.topic_clusters.get(tid, set())
-        return self.bfs_path(start_id, goal_id, allowed=allowed, max_depth=max_depth)
+        return self.bfs_path(
+            start_id,
+            goal_id,
+            allowed=allowed,
+            edge_types=self.PATH_EDGE_TYPES,
+            max_depth=max_depth,
+        )
 
     def _clustered_neighbor(
         self,
@@ -193,20 +216,26 @@ class ScaNNIVFIndex(GraphHelpers):
 
         with _Timer() as t:
             if variant == "scann":
-                shared = self._shared_topics(start_id, goal_id)
-                if shared:
-                    allowed: set[str] = set()
-                    for tid in shared:
-                        allowed |= self.topic_clusters.get(tid, set())
-                    allowed |= {start_id, goal_id}
-                    path, edges, nv, ee = self.bfs_path(
-                        start_id, goal_id, allowed=allowed, max_depth=max_depth
-                    )
-                else:
-                    path, edges, nv, ee = self._bridge_route(start_id, goal_id, max_depth)
+                # PATH FROM has exact shortest-hop semantics. Keep ScaNN as the
+                # primary algorithm family, but do not restrict the path to
+                # topic clusters because that can hide a shorter communication
+                # route through another bridge.
+                path, edges, nv, ee = self.bfs_path(
+                    start_id,
+                    goal_id,
+                    edge_types=self.PATH_EDGE_TYPES,
+                    max_depth=max_depth,
+                )
             else:
                 # variant == "ivf_flat"
                 path, edges, nv, ee = self._ivf_route(start_id, goal_id, max_depth=max_depth)
+                if not path:
+                    path, edges, nv, ee = self.bfs_path(
+                        start_id,
+                        goal_id,
+                        edge_types=self.PATH_EDGE_TYPES,
+                        max_depth=max_depth,
+                    )
 
             algo.result_ids = path
             algo.result_edges = edges
