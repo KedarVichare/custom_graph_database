@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import {
   ReactFlow,
   Background,
@@ -11,10 +11,29 @@ import { nodeTypes } from './CustomNodes';
 import Toolbar from './Toolbar';
 
 export default function GraphCanvas() {
-  const { rfNodes, rfEdges, onNodesChange, onEdgesChange, expandWithResult, setLoading, setError, isLoading, setActiveNode, setActiveEdge, setExpansionPage } = useGraphStore();
+  const { rfNodes, rfEdges, onNodesChange, onEdgesChange, expandWithResult, setLoading, setError, isLoading, setActiveNode, setActiveEdge, setExpansionPage, emailSubgraph } = useGraphStore();
   const { fitView, setCenter } = useReactFlow();
   const lastExpand = useRef(0);
   const expandingRef = useRef(false);
+
+  const focusIds = useMemo(() => {
+    if (!emailSubgraph.active) return null;
+    const ids = new Set(emailSubgraph.nodeIds || []);
+    if (emailSubgraph.anchorId) ids.add(emailSubgraph.anchorId);
+    return ids;
+  }, [emailSubgraph]);
+
+  const displayNodes = useMemo(() => (
+    focusIds
+      ? rfNodes.map((n) => (focusIds.has(n.id) ? n : { ...n, className: 'rf-dim' }))
+      : rfNodes
+  ), [rfNodes, focusIds]);
+
+  const displayEdges = useMemo(() => (
+    focusIds
+      ? rfEdges.map((e) => ((emailSubgraph.edgeIds?.has(e.id)) ? e : { ...e, className: 'rf-dim-edge' }))
+      : rfEdges
+  ), [rfEdges, focusIds, emailSubgraph.edgeIds]);
 
   const handleNodeClick = useCallback(
     (_event, node) => {
@@ -99,8 +118,8 @@ export default function GraphCanvas() {
         </div>
       )}
       <ReactFlow
-        nodes={rfNodes}
-        edges={rfEdges}
+        nodes={displayNodes}
+        edges={displayEdges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={handleNodeClick}

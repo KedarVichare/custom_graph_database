@@ -183,6 +183,7 @@ export default function NodeDetailsPanel() {
   const { fitView } = useReactFlow();
   const [isLoadingEmails, setIsLoadingEmails] = useState(false);
   const selectedNode = rfNodes.find((node) => node.id === activeNodeId);
+  const [showEmailBody, setShowEmailBody] = useState(false);
 
   const personWeights = useMemo(() => (
     rfNodes
@@ -195,16 +196,13 @@ export default function NodeDetailsPanel() {
 
   const data = selectedNode.data || {};
   const isPerson = data.nodeType === 'Person';
+  const isEmail = data.nodeType === 'Email';
 
   const topContacts = isPerson ? getTopContacts(data) : [];
 
-  const topicRelatedEmails = isPerson
-    ? (data.topic_sent_count || 0) + (data.topic_received_count || 0)
-    : null;
-
   const sharedThreads = isPerson ? data.topic_threads : null;
 
-  const parentSummary = !isPerson
+  const parentSummary = !isPerson && !isEmail
     ? summarizeParentNode(selectedNode, rfNodes, rfEdges)
     : null;
 
@@ -292,7 +290,6 @@ export default function NodeDetailsPanel() {
             <MetricRow label="Received count" value={data.received_count} />
             <MetricRow label="Peak month" value={data.peak_month} />
             <MetricRow label="Top contacts" value={topContacts} />
-            <MetricRow label="Topic-related emails" value={topicRelatedEmails} />
             <MetricRow label="Shared threads" value={sharedThreads} />
             <div className="details-actions">
               <button
@@ -312,6 +309,28 @@ export default function NodeDetailsPanel() {
                 Received
               </button>
             </div>
+          </div>
+        ) : isEmail ? (
+          <div className="metrics-section detail-section">
+            <h4>Email</h4>
+            <MetricRow label="Email ID" value={data.id} />
+            <MetricRow label="Subject" value={data.subject} />
+            <MetricRow label="Sender" value={data.sender} />
+            <MetricRow label="Timestamp" value={data.timestamp} />
+            <div className="details-actions">
+              <button
+                type="button"
+                className="details-action-btn"
+                onClick={() => setShowEmailBody((prev) => !prev)}
+              >
+                {showEmailBody ? 'Hide Body' : 'Show Body'}
+              </button>
+            </div>
+            {showEmailBody && (
+              <div className="detail-body">
+                {data.body || data.body_snippet || 'No body available.'}
+              </div>
+            )}
           </div>
         ) : (
           <div className="metrics-section detail-section">

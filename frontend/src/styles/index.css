@@ -62,7 +62,7 @@ body {
 .sidebar {
   width: var(--sidebar-width);
   flex-shrink: 0;
-  background: var(--bg-secondary);
+  background: #000000;
   border-right: 1px solid var(--border);
   overflow-y: auto;
   overflow-x: hidden;
@@ -82,6 +82,16 @@ body {
 
 .right-panel {
   width: var(--right-panel-width);
+}
+
+.node-details-panel .panel-header {
+  background: #0b1f4b;
+  color: #f8fafc;
+  border-bottom-color: #0b1f4b;
+}
+
+.node-details-panel .panel-header h2 {
+  color: #f8fafc;
 }
 
 .main-area {
@@ -896,6 +906,80 @@ body {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
+.bubble-node.node-person .bubble-sublabel {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.person-hover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translate(-50%, 4px);
+  padding: 12px 16px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  min-width: 220px;
+  text-align: left;
+  line-height: 1.35;
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.18);
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.person-hover-name {
+  font-weight: 700;
+  color: var(--text-primary);
+  font-size: 16px;
+  margin-bottom: 2px;
+}
+
+.person-hover-email {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.person-hover-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  font-size: 11px;
+}
+
+.person-hover-label {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.person-hover-value {
+  color: var(--text-primary);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.bubble-node:hover .person-hover {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.detail-body {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
 .bubble-handle {
   width: 5px; height: 5px;
   background: var(--node-color, var(--text-muted));
@@ -907,10 +991,10 @@ body {
 /* ── Pager Nodes ────────────────────────────────────────────────────────── */
 
 .pager-node {
-  border: 2px dashed #6366F1;
-  background: #EEF2FF;
+  border: 1px dashed #6366F1;
+  background: #F3F4FF;
   border-radius: 999px;
-  padding: 8px 14px;
+  padding: 6px 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -918,16 +1002,17 @@ body {
   color: #3730A3;
   font-weight: 700;
   cursor: pointer;
-  min-width: 90px;
+  min-width: 72px;
+  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.12);
 }
 
 .pager-symbol {
-  font-size: 16px;
+  font-size: 14px;
   line-height: 1;
 }
 
 .pager-label {
-  font-size: 10px;
+  font-size: 9px;
   text-transform: uppercase;
   letter-spacing: 0.6px;
 }
@@ -1000,6 +1085,14 @@ body {
 .react-flow__edge-text { font-size: 9px !important; }
 .react-flow__edge-textbg { rx: 4; ry: 4; }
 .react-flow__edge path { stroke-linecap: round; }
+.react-flow__node.rf-dim {
+  opacity: 0.12;
+  filter: grayscale(0.6);
+}
+
+.react-flow__edge.rf-dim-edge {
+  opacity: 0.12;
+}
 .react-flow__attribution { display: none !important; }
 
 /* ── Responsive ──────────────────────────────────────────────────────────── */

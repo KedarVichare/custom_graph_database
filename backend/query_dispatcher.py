@@ -689,6 +689,25 @@ class QueryDispatcher:
         )
         t_serial = serialization_start()
         nodes, edges = self._collect(ids)
+        nodes = [p1, p2, *nodes]
+        mutual_edges = [
+            {
+                "id": f"mutual_link_{p1['id']}_{pid}",
+                "type": "MUTUAL_CONTACT",
+                "source": p1["id"],
+                "target": pid,
+            }
+            for pid in ids
+        ] + [
+            {
+                "id": f"mutual_link_{p2['id']}_{pid}",
+                "type": "MUTUAL_CONTACT",
+                "source": p2["id"],
+                "target": pid,
+            }
+            for pid in ids
+        ]
+        edges = [*edges, *mutual_edges]
         finalize_serialization(trace, t_serial)
 
         meta = {
@@ -699,6 +718,9 @@ class QueryDispatcher:
             "ground_truth_count": len(ids),
             "algo_traces": [primary.to_trace(), secondary.to_trace()],
             "query_trace": trace.to_dict(),
+            "mutual_contacts": {
+                "seed_ids": [p1["id"], p2["id"]],
+            },
         }
         if comparison is not None:
             meta["algo_comparison"] = comparison.to_dict()

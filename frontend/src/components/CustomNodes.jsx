@@ -25,6 +25,7 @@ function BubbleNode({ id, data, selected }) {
   const classes = ['bubble-node'];
   if (data.classification) classes.push(`interest-${String(data.classification).toLowerCase()}`);
   if (data.driftStage) classes.push(`drift-${String(data.driftStage).toLowerCase()}`);
+  if (nodeType) classes.push(`node-${String(nodeType).toLowerCase()}`);
   if (selected) classes.push('selected');
   if (isActive) classes.push('active');
   if (data._fadeIndex !== undefined) classes.push('fade-in');
@@ -42,12 +43,26 @@ function BubbleNode({ id, data, selected }) {
       </div>
       <div className="bubble-label" title={label}>{label}</div>
       {sublabel && <div className="bubble-sublabel" title={sublabel}>{sublabel}</div>}
-      <div className="node-controls">
-        <button className="node-btn expand-btn" title="Double-click node to expand">+</button>
-        {_expanded && (
-          <button className="node-btn collapse-btn" onClick={handleCollapse} title="Collapse children">&minus;</button>
-        )}
-      </div>
+      {nodeType === 'Person' && (
+        <div className="person-hover">
+          <div className="person-hover-name">{data.name || data.email || data.id}</div>
+          <div className="person-hover-email">{data.email || '—'}</div>
+          <div className="person-hover-metrics">
+            <div>
+              <div className="person-hover-label">Sent</div>
+              <div className="person-hover-value">{data.sent_count ?? '—'}</div>
+            </div>
+            <div>
+              <div className="person-hover-label">Recv</div>
+              <div className="person-hover-value">{data.received_count ?? '—'}</div>
+            </div>
+            <div>
+              <div className="person-hover-label">Degree</div>
+              <div className="person-hover-value">{data.degree ?? '—'}</div>
+            </div>
+          </div>
+        </div>
+      )}
       <Handle type="source" position={Position.Bottom} className="bubble-handle" />
       <Handle type="source" position={Position.Right} className="bubble-handle" />
     </div>
