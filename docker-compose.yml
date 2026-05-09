@@ -1,0 +1,30 @@
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/graph_data:/app/graph_data
+      - ./backend/index_cache:/app/index_cache
+    env_file:
+      - .env
+    deploy:
+      resources:
+        limits:
+          memory: 10g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/schema')"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - VITE_API_TARGET=http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy

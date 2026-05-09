@@ -1,0 +1,7 @@
+graph_data/
+index_cache/
+__pycache__/
+*.pyc
+.env
+venv/
+.venv/
