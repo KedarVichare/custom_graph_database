@@ -3,6 +3,10 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
 pydantic>=2.6.0
 
+# Natural-language query translation (Groq LLM)
+groq>=0.4.0
+python-dotenv>=1.0.0
+
 # Core data processing / utilities
 numpy>=1.26.0
 python-dateutil>=2.8.2

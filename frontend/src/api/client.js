@@ -15,6 +15,13 @@ export function postQuery(query, queryId = null) {
   return request('/query', { method: 'POST', body: JSON.stringify(body) });
 }
 
+export function postNlQuery(text, runQuery = true) {
+  return request('/nl_query', {
+    method: 'POST',
+    body: JSON.stringify({ text, run: runQuery }),
+  });
+}
+
 export function getSchema() {
   return request('/schema');
 }

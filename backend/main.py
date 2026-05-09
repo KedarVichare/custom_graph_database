@@ -98,9 +98,14 @@ Changes from previous version
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
+from pathlib import Path
 from typing import Any
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -108,6 +113,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from query_layer import run_query
 from graph_engine import get_engine
+import nl_query as _nl_query
 from search_algorithms import get_algo_runner
 from normalization_config import STABILITY_RUNS
 
@@ -358,6 +364,68 @@ def query_endpoint(body: QueryRequest):
     """
     result = run_query(body.query, explicit_query_id=body.query_id)
     return result
+
+
+# ── Natural-language query ────────────────────────────────────────────────────
+
+class NlQueryRequest(BaseModel):
+    """Body for POST /nl_query."""
+    text: str = Field(..., description="Plain-English question about the Enron email graph.")
+    run: bool = Field(
+        default=True,
+        description="If true (default), translate AND execute. If false, translate only.",
+    )
+
+
+class NlQueryResponse(BaseModel):
+    """Response from POST /nl_query."""
+    structured_query: str
+    query_id: int
+    explanation: str
+    used_llm: bool
+    nodes: list[dict] = []
+    edges: list[dict] = []
+    meta: dict = {}
+    error: str | None = None
+
+
+@app.post("/nl_query", response_model=NlQueryResponse)
+def nl_query_endpoint(body: NlQueryRequest):
+    """
+    Accept plain English, translate to DSL via LLM (Groq llama-3.1-8b-instant,
+    free tier), then execute.  Set GROQ_API_KEY env var to enable LLM.
+    Falls back to regex heuristic when key is absent.
+    """
+    translation = _nl_query.translate(body.text)
+    structured   = translation["query"]
+    query_id     = translation["query_id"]
+    explanation  = translation.get("explanation", "")
+    used_llm     = translation.get("used_llm", False)
+    tl_error     = translation.get("error")
+
+    if not body.run:
+        return NlQueryResponse(
+            structured_query=structured,
+            query_id=query_id,
+            explanation=explanation,
+            used_llm=used_llm,
+            error=tl_error,
+        )
+
+    result = run_query(structured, explicit_query_id=query_id)
+    exec_error = result.get("error")
+    combined_error = " | ".join(filter(None, [tl_error, exec_error])) or None
+
+    return NlQueryResponse(
+        structured_query=structured,
+        query_id=query_id,
+        explanation=explanation,
+        used_llm=used_llm,
+        nodes=result.get("nodes", []),
+        edges=result.get("edges", []),
+        meta=result.get("meta", {}),
+        error=combined_error,
+    )
 
 
 @app.get("/engine/stats")
